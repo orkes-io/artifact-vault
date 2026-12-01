@@ -147,9 +147,11 @@ impl Sink {
                         .retry_config(RetryConfig::standard().with_max_attempts(3)),
                 );
             match call.send().await {
-                // Keep S3's returned ETag verbatim. The SDK correctly XML-escapes its quotes
-                // for CompleteMultipartUpload, and an S3-compatible endpoint must unescape it.
-                Ok(o) => Ok((number, o.e_tag().unwrap_or_default().to_string())),
+                // Send the part ETag to CompleteMultipartUpload without its surrounding quotes.
+                // S3 accepts the bare hex value, and it avoids `&quot;` in the XML body, which
+                // some S3-compatible endpoints (the checks' Fake AWS among them) do not unescape
+                // and then answer InvalidPart.
+                Ok(o) => Ok((number, bare_etag(o.e_tag().unwrap_or_default()))),
                 Err(e) => Err(map_err("s3.upload_part", e)),
             }
         });
@@ -221,6 +223,13 @@ impl Sink {
         .await?;
         Ok(())
     }
+}
+
+/// `"abc"` / `W/"abc"` -> `abc`.
+fn bare_etag(raw: &str) -> String {
+    let t = raw.trim();
+    let t = t.strip_prefix("W/").unwrap_or(t);
+    t.trim_matches('"').to_string()
 }
 
 async fn abort_upload(client: &aws_sdk_s3::Client, bucket: &str, key: &str, upload_id: &str) {

@@ -43,7 +43,8 @@ counter = [0]
 
 def seed_link(size, name="a.bin", data=None):
     counter[0] += 1
-    lid = "Dl%06d" % counter[0]
+    # Link ids must be valid base58 (no 0/O/I/l): encode the counter in ALPH.
+    lid = "Dk" + "".join(ALPH[(counter[0] // 58 ** i) % 58] for i in range(6))
     assert len(lid) == 8
     key = "ak_" + hashlib.sha256(lid.encode()).hexdigest()[:43]
     data = data if data is not None else pattern(size, lid)

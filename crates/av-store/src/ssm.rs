@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use av_core::{LinkId, LinkRecord, LinkStore, StoreError};
 use aws_config::SdkConfig;
@@ -20,6 +21,7 @@ struct Inner {
     prefix: String,
     cache: LinkCache,
     gov: Governor,
+    misses: MissLimiter,
     inflight: Mutex<HashMap<String, Fetch>>,
 }
 
@@ -37,20 +39,81 @@ impl SsmLinks {
                 prefix,
                 cache: LinkCache::new(),
                 gov: Governor::new(),
+                misses: MissLimiter::new(),
                 inflight: Mutex::new(HashMap::new()),
             }),
         }
     }
 }
 
+/// Longest an unknown-id read waits for a read token before answering "busy".
+const MISS_WAIT: Duration = Duration::from_millis(1500);
+/// Poll interval while waiting.
+const MISS_POLL: Duration = Duration::from_millis(30);
+/// Unknown-id reads get their own, tighter bucket on top of the shared `Governor`: at most
+/// `MISS_BURST + MISS_RATE` such reads in any one second, which leaves most of SSM's
+/// GetParameter budget (40/s by default) for refreshing links already known to be valid.
+const MISS_RATE: f64 = 15.0;
+const MISS_BURST: f64 = 10.0;
+
+/// Token bucket for reads of ids never seen valid.
+struct MissLimiter {
+    state: Mutex<(f64, Instant)>,
+}
+
+impl MissLimiter {
+    fn new() -> MissLimiter {
+        MissLimiter { state: Mutex::new((MISS_BURST, Instant::now())) }
+    }
+
+    /// Take one token from this bucket and one from the governor, or neither.
+    fn try_take(&self, gov: &Governor) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let now = Instant::now();
+        s.0 = (s.0 + now.duration_since(s.1).as_secs_f64() * MISS_RATE).min(MISS_BURST);
+        s.1 = now;
+        if s.0 >= 1.0 && gov.try_take_miss() {
+            s.0 -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 impl Inner {
+    /// Take a read token for an unknown id, waiting up to `MISS_WAIT` (no lock is held
+    /// across the sleep).
+    async fn take_miss_token(&self) -> bool {
+        let deadline = Instant::now() + MISS_WAIT;
+        loop {
+            if self.misses.try_take(&self.gov) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(MISS_POLL).await;
+        }
+    }
+
     fn name(&self, id: &str) -> String {
         format!("{}/links/{}", self.prefix, id)
     }
 
     async fn fetch(&self, id: &str) -> Result<Option<LinkRecord>, StoreError> {
         let epoch = self.cache.epoch();
-        let res = bounded("ssm.get", CALL_TIMEOUT, self.client.get_parameter().name(self.name(id)).send()).await;
+        // No SDK retry on reads: the governor already paces them, and retrying a throttled
+        // read doubles the load exactly when SSM is asking for less (a throttled read
+        // answers 503 + Retry-After and the client retries instead).
+        let call = self
+            .client
+            .get_parameter()
+            .name(self.name(id))
+            .customize()
+            .config_override(aws_sdk_ssm::config::Builder::new().retry_config(RetryConfig::disabled()))
+            .send();
+        let res = bounded("ssm.get", CALL_TIMEOUT, call).await;
         let out = match res {
             Ok(o) => o,
             Err(StoreError::NotFound) => {
@@ -107,28 +170,43 @@ impl LinkStore for SsmLinks {
             Lookup::Stale { seen_positive } => seen_positive,
             Lookup::Miss => false,
         };
+        // Join a read of this id already in flight: costs no SSM call and no token.
+        let joined = self.inner.inflight.lock().unwrap().get(key).cloned();
+        if let Some(f) = joined {
+            return f.await;
+        }
+        if seen_positive {
+            // Refreshing a known link never waits on the governor.
+            self.inner.gov.debit();
+        } else {
+            // An id never seen valid: wait a bounded time for a read token, then answer
+            // "busy" (503 + Retry-After). Waiting instead of refusing outright keeps a
+            // legitimate unknown-id read (the upload's id-collision check, a first
+            // download) working right after a flood, while SSM reads stay under the rate.
+            if !self.inner.take_miss_token().await {
+                return Err(StoreError::Throttled { retry_after_secs: 1 });
+            }
+            // While we waited, another request may have answered this id.
+            if let Lookup::Fresh(v) = self.inner.cache.lookup(key) {
+                return Ok(v);
+            }
+        }
         let fut: Fetch = {
             let mut inflight = self.inner.inflight.lock().unwrap();
-            if let Some(f) = inflight.get(key) {
-                f.clone()
-            } else {
-                if seen_positive {
-                    self.inner.gov.debit();
-                } else if !self.inner.gov.try_take_miss() {
-                    return Err(StoreError::Throttled { retry_after_secs: 1 });
-                }
-                let inner = self.inner.clone();
-                let k = key.to_string();
-                let f: Fetch = async move {
-                    let r = inner.fetch(&k).await;
-                    inner.inflight.lock().unwrap().remove(&k);
-                    r
-                }
-                .boxed()
-                .shared();
-                inflight.insert(key.to_string(), f.clone());
-                f
-            }
+            inflight
+                .entry(key.to_string())
+                .or_insert_with(|| {
+                    let inner = self.inner.clone();
+                    let k = key.to_string();
+                    async move {
+                        let r = inner.fetch(&k).await;
+                        inner.inflight.lock().unwrap().remove(&k);
+                        r
+                    }
+                    .boxed()
+                    .shared()
+                })
+                .clone()
         };
         fut.await
     }
