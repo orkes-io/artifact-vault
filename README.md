@@ -1,127 +1,119 @@
 # Artifact Vault
 
-A small, self-hosted HTTP service for handing a build artifact to someone outside the company. Upload a file, get back a link and a per-link key. The recipient downloads it with stock `wget` or `curl`: no AWS account, no portal, no client to install. You control expiry and can revoke a link.
+A small HTTP service for handing a build artifact to someone outside the company. Upload a file, get back a link and a per-link API key. The recipient downloads it with stock `wget` or `curl` — no AWS account, no portal, no client to install. You control expiry and can revoke a link at any time.
 
-One static binary (Rust, Tokio, Axum). It runs under the instance or pod IAM role and needs four settings.
+One static binary (Rust, Tokio, Axum). Backed by `s3://orkes-artifacts-repo` (us-east-1) for file storage and AWS SSM Parameter Store for link records.
 
-## Quick start
+**Service URL:** `https://vault.orkes.io`
 
-Upload (admin key required). Use `--form-string` for `note` and `name`: `-F` truncates a value at `;`. Send `ttl`, `name` and `note` before `file`.
+---
+
+## For Orkes CI — uploading an artifact
+
+You need `ADMIN_KEY` from Secrets Manager (ask SRE) and `ARTIFACT_VAULT_URL=https://vault.orkes.io`.
 
 ```bash
 curl -fsS -H "X-Admin-Key: $ADMIN_KEY" \
-  --form-string ttl=30d --form-string note="Helios Bank, ticket 4711" \
-  -F file=@orkes-conductor-5.6.3.zip "$BASE/files" > upload.json   # keep the key out of CI logs
-jq -r .handoff upload.json                                          # paste this into the ticket
+  --form-string ttl=30d \
+  --form-string note="Acme Corp — conductor-5.6.3" \
+  -F file=@conductor-5.6.3.zip \
+  "$ARTIFACT_VAULT_URL/files" > upload.json
+
+# Print the handoff text — paste this into the customer Jira/Slack/email
+jq -r .handoff upload.json
 ```
 
-The `201` response has `id`, `url` (`/f/{id}/{filename}`), `api_key` (shown once, stored only as a SHA-256 hash), `size`, `sha256`, `expires`, `note`, and `handoff` text with a download command, a verify command and a key-out-of-history form.
+The `201` response includes:
 
-`ttl` accepts `60s`, `90m`, `12h`, `30d`; a bare integer means days. Minimum 60s, maximum 365d, default 30d. It is validated before any file byte is stored.
+| Field | Meaning |
+|---|---|
+| `id` | 8-char link ID |
+| `url` | Full download URL including filename |
+| `api_key` | Customer's key — shown **once**, store it now |
+| `sha256` | File checksum for the customer to verify |
+| `expires_at` | When the link dies |
+| `handoff` | Ready-to-paste text with curl/wget/verify commands |
 
-## Download
+`ttl` accepts `60s`, `90m`, `12h`, `30d`; a bare integer means days (min 60s, max 365d, default 30d).
+
+---
+
+## For customers — downloading
+
+Paste the `handoff` text from the Jira ticket into a terminal. It looks like:
+
+```
+Orkes has shared a file with you: conductor-5.6.3.zip (142 MB)
+The link works until 2025-02-14 10:30 UTC.
+
+Download with curl:
+  curl -fL -C - -O -H "X-Api-Key: ak_..." https://vault.orkes.io/f/aBcD1234/conductor-5.6.3.zip
+
+Then check the file (prints "OK" for the file):
+  echo '<sha256>  conductor-5.6.3.zip' | sha256sum -c -
+```
+
+The key opens this one file only. If a download stops mid-way, run the same command again — it resumes where it left off (`-C -`).
+
+**Troubleshooting:**
+
+| Error | Meaning |
+|---|---|
+| `401` | Key was not copied in full |
+| `410` | Link expired or was revoked — ask Orkes for a new one |
+| `503` | Service busy — wait a minute and retry |
+
+---
+
+## Revoke a link
 
 ```bash
-wget -c --header="X-Api-Key: ak_..." "$BASE/f/{id}/{filename}"
-curl -fLOC - -H "X-Api-Key: ak_..." "$BASE/f/{id}/{filename}"
-echo "<sha256>  <filename>" | sha256sum -c -
+curl -fsS -X DELETE -H "X-Admin-Key: $ADMIN_KEY" \
+  "$ARTIFACT_VAULT_URL/files/{id}"
 ```
 
-The key is accepted three ways: the `X-Api-Key` header (default), the HTTP Basic password (put it in `~/.netrc` to keep it out of argv and history), and `?api_key=` for tools that cannot set headers. A query-string key is visible to proxies and load-balancer logs; the service itself never logs it. `/f/{id}` also works. Downloads are streamed with `Content-Length`, `Content-Disposition`, `Accept-Ranges: bytes`, Range/206/416 and an `X-Checksum-SHA256` header, so `wget -c` and `curl -C -` resume.
+Takes effect within 15 seconds across all replicas. A revoked link returns `410` for 90 days, then `404`.
 
-## Settings
-
-| Variable | Required | Meaning |
-|---|---|---|
-| `AWS_REGION` | yes | AWS region, e.g. `us-east-1` |
-| `S3_BUCKET` | yes | Bucket for file bytes and write-once records |
-| `SSM_PREFIX` | yes | SSM parameter path prefix, e.g. `/artifact-vault/prod` |
-| `ADMIN_KEY` | yes | Admin key, at least 16 characters. Generate one with `openssl rand -hex 24` |
-| `PORT` | no | Listen port, default `8080` |
-| `BASE_URL` | no | Public base URL used in links, default `http://localhost:$PORT` |
-| `AWS_ENDPOINT_URL` | no | Custom endpoint, for LocalStack |
-
-```bash
-AWS_REGION=us-east-1 S3_BUCKET=orkes-artifacts SSM_PREFIX=/artifact-vault/prod \
-ADMIN_KEY=$(openssl rand -hex 24) ./artifact-vault
-```
-
-Build with `cargo build --release -p av-app`; the binary is `target/release/artifact-vault`.
+---
 
 ## Endpoints
 
-| Method and path | Auth | Purpose |
-|---|---|---|
-| `POST /files` | `X-Admin-Key` | Upload (multipart `file`); returns the 201 above |
-| `GET`/`HEAD /f/{id}/{filename}`, `/f/{id}` | API key | Streamed, resumable download |
-| `DELETE /files/{id}` | `X-Admin-Key` | Revoke a link |
-| `GET /health`, `/healthz` | none | `200 ok`, no AWS call |
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` | `/files` | `X-Admin-Key` | Upload; returns `201` with link + key |
+| `GET`/`HEAD` | `/f/{id}/{filename}` | API key | Streamed, resumable download |
+| `DELETE` | `/files/{id}` | `X-Admin-Key` | Revoke a link |
+| `GET` | `/health` | none | `200 ok`, no AWS call |
 
-Until startup checks finish, every other route answers `503` with body `starting`.
+---
 
-## Errors
+## Infrastructure
 
-Every error is plain text: a status, a reason phrase and one sentence. Store throttling is always `503` with `Retry-After`, never `401`. Each response has an `X-Error-Code` header.
-
-| Status | Code | Meaning |
-|---|---|---|
-| 400 | `ttl_invalid`, `ttl_out_of_range`, `file_missing`, `file_empty`, `field_after_file`, `name_invalid`, `note_invalid` | Bad upload request |
-| 401 | `admin_key_missing`, `admin_key_invalid`, `key_missing`, `key_invalid` | Missing or wrong key (carries `WWW-Authenticate`) |
-| 404 | `link_not_found`, `not_found` | Unknown link or path |
-| 410 | `link_expired`, `link_revoked` | Expired (with its time) or revoked by the sender |
-| 413 | `file_too_large` | Larger than 5 GiB |
-| 416 | `range_not_satisfiable` | Range starts past the end of the file |
-| 503 | `storage_unavailable`, `busy` | Retry after `Retry-After` seconds |
-
-A wrong key on an expired or revoked link is `401`, not `410`. Expiry is checked on every request.
-
-## Revoke
-
-```bash
-curl -fsS -X DELETE -H "X-Admin-Key: $ADMIN_KEY" "$BASE/files/{id}"
-```
-
-Effective on the next request to the same instance and within 15 s on other replicas. Revoking twice returns the same answer. A revoked or expired link answers `410` for 90 days, then `404`.
-
-## Startup and exit codes
-
-All output goes to stderr and never contains a key. Missing settings are all named in one run (exit within 2 s). An `ADMIN_KEY` under 16 characters is refused. The service exposes only health while it probes the bucket and SSM prefix; other routes return `503 starting` until it is ready.
-
-| Exit | Meaning |
+| Component | Value |
 |---|---|
-| 0 | Clean stop after SIGTERM/SIGINT |
-| 2 | Config or bind error |
-| 3 | Bucket or prefix unreachable: `error: cannot use s3://{bucket} (AWS said {code}).` within 10 s |
+| Region | `us-east-1` |
+| S3 bucket | `orkes-artifacts-repo` |
+| SSM prefix | `/artifact-vault/prod/links/{id}` |
+| IAM | Service runs under an EC2/ECS role — no long-lived keys |
 
-## Running with LocalStack
+Files are stored at `s3://orkes-artifacts-repo/objects/{id}`. The `api_key` is never stored — only its SHA-256 hash is written to SSM. The admin key is never logged.
 
-Create the bucket; SSM needs no setup, parameters are created on first upload.
+For deployment details, IAM policy, and CI wiring see [DEPLOY.md](DEPLOY.md).
 
-```bash
-docker run -d -p 4566:4566 localstack/localstack
-aws --endpoint-url=http://localhost:4566 s3 mb s3://local-artifacts
-AWS_ENDPOINT_URL=http://localhost:4566 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
-S3_BUCKET=local-artifacts SSM_PREFIX=/artifact-vault/local AWS_REGION=us-east-1 \
-ADMIN_KEY=$(openssl rand -hex 24) cargo run --release -p av-app
-```
+---
 
-## Deployment
-
-The binary is stateless and takes credentials from the instance profile or pod service account (IRSA); set no AWS keys in production. Attach the policy in `deploy/iam-policy.json` (see `deploy/README.md`). From a private subnet, add an S3 gateway VPC endpoint (or a NAT route) and reach SSM likewise. Bytes always stream through the service, so raise proxy or ingress body-size limits and timeouts for 1 GB uploads and downloads.
-
-Storage layout: S3 `objects/{id}`, `facts/{id}.json`, `downloads/{id}/…`; SSM `{SSM_PREFIX}/links/{id}`.
-
-## Known risks
-
-- One admin key does upload and revoke, so it sits in CI. Rotate it by restarting with a new `ADMIN_KEY`.
-- `?api_key=` shows up in proxy and load-balancer logs; prefer the header or `~/.netrc`.
-- A download counts when the server sends the last byte, not when the file is installed.
-
-## Development
+## Local development
 
 ```bash
 cargo build --release
 cargo clippy
+
+# Run against LocalStack
+docker run -d -p 4566:4566 localstack/localstack
+aws --endpoint-url=http://localhost:4566 s3 mb s3://local-artifacts
+AWS_ENDPOINT_URL=http://localhost:4566 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+  S3_BUCKET=local-artifacts SSM_PREFIX=/artifact-vault/local AWS_REGION=us-east-1 \
+  ADMIN_KEY=$(openssl rand -hex 24) cargo run --release -p av-app
 ```
 
 License: Apache 2.0.
