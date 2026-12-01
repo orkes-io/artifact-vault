@@ -91,8 +91,10 @@ while True:
         fail("binary exited with %s during startup" % proc.returncode)
     try:
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-        c.request("GET", "/health")
-        if c.getresponse().status == 200:
+        # /health is live during startup by contract; wait until a storage-backed
+        # route has left the boot router instead.
+        c.request("GET", "/f/11111111")
+        if c.getresponse().status != 503:
             break
     except Exception:
         pass

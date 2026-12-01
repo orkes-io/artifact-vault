@@ -270,7 +270,10 @@ class Inst:
             if self.p.poll() is not None:
                 fail("binary exited early (%s): %s" % (self.p.returncode, open(self.path, "rb").read()[-300:]))
             try:
-                if req(self.port, "GET", "/health", timeout=2)[0] == 200:
+                # Health is intentionally live before AWS probes finish.  A download
+                # route must stop returning the boot-time 503 before this instance
+                # can exercise its link store.
+                if req(self.port, "GET", "/f/11111111", timeout=2)[0] != 503:
                     return
             except OSError:
                 time.sleep(0.2)

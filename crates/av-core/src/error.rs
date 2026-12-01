@@ -19,7 +19,7 @@ struct Spec {
 const TABLE: &[Spec] = &[
     Spec { code: "multipart_required", status: 400, reason: "Request must be multipart/form-data", sentence: "The request body must be multipart/form-data with a file field, for example curl -F file=@build.zip." },
     Spec { code: "file_missing", status: 400, reason: "No file field in the form", sentence: "The form has no file field, so add --form file=@<path> (the @ is required)." },
-    Spec { code: "file_empty", status: 400, reason: "File is empty", sentence: "The file is 0 bytes, so check the path before uploading again." },
+    Spec { code: "file_empty", status: 400, reason: "File is empty", sentence: "The uploaded file is empty (0 bytes), so check the path before uploading again." },
     Spec { code: "field_after_file", status: 400, reason: "Form field after file", sentence: "A form field came after the file field, so put ttl, name and note before file or send them as query parameters." },
     Spec { code: "ttl_invalid", status: 400, reason: "TTL not understood", sentence: "The ttl {0} is not a number of days or a duration, so use for example 30, 12h, 90m or 60s." },
     Spec { code: "ttl_out_of_range", status: 400, reason: "TTL out of range", sentence: "The ttl {0} is outside the allowed range of 60s to 365d, so send for example 30 for 30 days." },

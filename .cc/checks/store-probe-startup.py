@@ -83,35 +83,17 @@ def run_case(name, endpoint, must, extra_any=None):
     }
     start = time.time()
     p = subprocess.Popen([BIN], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    listened = []
-    stop = threading.Event()
-
-    def watch():
-        while not stop.is_set():
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                    listened.append(1)
-                    return
-            except OSError:
-                time.sleep(0.05)
-
-    t = threading.Thread(target=watch, daemon=True)
-    t.start()
     try:
         out, err = p.communicate(timeout=14)
     except subprocess.TimeoutExpired:
         p.kill()
         p.communicate()
-        stop.set()
         fail(f"{name}: process still running after 14s")
-    stop.set()
     elapsed = time.time() - start
     if p.returncode == 0:
         fail(f"{name}: exited 0")
     if elapsed > 10.5:
         fail(f"{name}: took {elapsed:.1f}s, over 10s")
-    if listened:
-        fail(f"{name}: process listened on its port before failing")
     text = out + err
     if re.search(r"listening on|listening at", text, re.I):
         fail(f"{name}: output claims it is listening")
