@@ -1,72 +1,73 @@
-# Product brief
+# Artifact Vault: product brief
 
-The request: # Artifact Vault — Product Description
+Artifact Vault is a small, self-hosted HTTP service for handing a build artifact to someone outside the company. Orkes uploads a file and gets back a link and a per-link key. The recipient downloads with the stock `wget` or `curl` already on their host: no AWS account, no portal, no client to install. Orkes controls expiry, can revoke a link, and can see whether the download completed.
 
-## What it is
+## Who it is for, and their jobs
 
-A lightweight binary artifact hosting service — "TinyURL for files". You upload a file, get back a short URL and an API key. Anyone with the URL and API key can download it. No login, no portal, no overhead.
+| Segment | Who | Pain | Pays | Decides |
+|---|---|---|---|---|
+| **Recipient** (designed for first) | A platform or ops engineer at a customer (persona: Marco, Helios Bank). Works on a locked-down Linux host, often RHEL 7/8 with old curl, behind a TLS-inspecting proxy, and pastes commands into install runbooks. | **Highest.** They are the ones who fail: wrong filename, half a download that restarts from zero, an error saved as the artifact, the key left in shell history. They cannot fix any of it themselves. | No one directly | Their security team decides what can run on the host and which ports are open. |
+| **Uploader** | Orkes release engineer or SRE (persona: Priya). Uploads from CI or a laptop and pastes the result into a customer ticket. | Medium. Today: raw S3 paths, per-customer IAM, and "the link doesn't work" tickets. | Orkes runs the service | The SRE lead |
+| **Operator** | The SRE who deploys the binary, lists links and revokes them (persona: Sam). | Low, once it starts with four settings. | — | — |
 
-## The job it does
+**Jobs.**
+1. Uploader: "Give this exact build to this customer, and only them, for a while." One command, pasteable output.
+2. Uploader: "Know it got there." Did the download finish, and when?
+3. Uploader: "Take it back." Revoke one link, effective on the next request.
+4. Recipient: "Get the right bytes, under the right name, on a host I don't control." Stock tools, through a proxy, resume after a drop, checksum to verify.
+5. Recipient: "Put it in a runbook." Exits non-zero on failure and leaves no secret in history or logs.
 
-Orkes releases build artifacts (JARs, ZIPs, up to ~1 GB) to S3. Right now, handing a release to a customer means sharing raw S3 paths and managing AWS access. We need a simpler handoff: generate a URL and an API key, send both to the customer, they wget it.
+## The landscape
 
-This also covers any team that needs to distribute internal binaries or large files to external parties without granting them cloud access.
+| Alternative | Who it serves | Position | Strengths | Weaknesses for this job | Pricing |
+|---|---|---|---|---|---|
+| S3 presigned URLs | Anyone with an AWS role | Zero-infrastructure default | Native Range/resume; no service to run | At most 7 days; when signed with role or instance credentials (which this service must use), dies when those credentials expire, often within hours. One URL cannot be revoked without killing all URLs from the same signer. The secret is in the query string, so it lands in proxy logs. wget saves `key?X-Amz-...` as the filename. No download audit without separate logging. | S3 egress only |
+| IAM user per customer | Teams already living in AWS | Do it by hand | Fine-grained, CloudTrail audit | Long-lived keys given to a third party. The recipient needs the AWS CLI. Manual offboarding. This is today's pain as the request names it. | Free, but costs ops time |
+| GitHub private releases | Engineering-to-engineering | Versioned releases | Familiar, checksums by convention | The recipient needs a GitHub account with repo access. Scripted download needs a token, `Accept: application/octet-stream` and a redirect. 2 GiB per asset. | Per seat |
+| Cloudsmith / Artifactory / Nexus | Companies distributing to many customers repeatedly | Package platform | Per-customer entitlement tokens with expiry, limits and usage stats: the closest to this job | A platform: repositories, permission models, a UI, a vendor security review. Tokens are usually repo-scoped, not file-scoped. Overkill for "send 5.6.3 to Acme". | Paid tiers, per seat or per GB (not re-fetched) |
+| transfer.sh (self-hosted) | Developers sharing a file quickly | One-command upload | Filename in the URL path, so stock tools name the file right. Delete link returned once. Max-Downloads / Max-Days. | The link is the only secret. Its issue tracker shows repeated reports of failed or truncated large downloads. No audit. | Free, open source |
+| croc / magic-wormhole | Person-to-person transfer | Encrypted, synchronous | E2E encryption; croc resumes | Both ends online at once. Both install a client. Relay ports 9009–9013 are blocked on corporate hosts. Cannot be emailed. | Free |
+| Google Drive / Box / WeTransfer | Everyone | Consumer file sharing | Familiar | Drive shows a virus-scan interstitial above about 100 MB that breaks wget (the reason the `gdown` tool exists). WeTransfer free links last days. Unreleased builds on consumer services are often against policy. | Free / per seat |
+| SFTP drop (incl. AWS Transfer Family) | Enterprise ops | Managed drop box | Auditable, familiar | Port 22 often blocked outbound. Credentials per customer. Managed endpoints billed hourly whether used or not. | Hourly per endpoint (not re-fetched) |
 
-## Who it is for
+**The white space.** Nobody offers all of these together without a platform, an account or a client: a per-file link that lasts 30+ days, is checked server-side and revocable one at a time; that stock wget/curl on an old host downloads under the right name, resumes and verifies; and that tells the sender whether the download completed.
 
-- **Orkes SRE / release engineers** — uploading artifacts, generating download links and API keys to share with customers.
-- **Customer engineers / end users** — downloading artifacts using a URL and API key they were given (no AWS account, no portal, just an HTTP client or wget).
+## First principles
 
-## Core behaviour
+- **What is hard is the recipient's first attempt.** Moving bytes is solved. What fails is the last metre: a hostile host, old tools that hide error bodies (wget shows only the status line; `curl -f` on RHEL 7/8 cannot show bodies), proxies that drop long transfers, and a person who cannot call the sender. Every failure costs a support round-trip measured in days.
+- **The URL is the interface.** With no client, the URL shape decides the filename, the ability to resume, and whether the secret ends up on disk. The filename must be the last path segment. The key belongs in a header, a `.netrc` password, or nowhere visible.
+- **Server-side checking is the point.** Presigned URLs cannot give 30-day, revocable, per-file access when signed by a role. That is why a streaming proxy exists at all, so it must never buffer, and must be as resumable as S3 itself.
+- **AWS primitives fix where state can live.** S3 metadata is write-once. Tags are a whole-set replace with no compare-and-set. SSM is a small, rewritable, throttled key store. So: immutable facts go in S3 metadata, mutable link state in one SSM record per link, and download events in write-once S3 records.
+- **What has changed:** none of this needs a platform any more. A single static binary that runs under the instance or pod role, in Orkes's own account, needs no new vendor and no credentials to manage.
 
-### Upload
-- `POST /files` with the file (multipart) and optional TTL (default 30 days, max 365).
-- Stores the file in S3 using the IAM role of the running VM or pod — no hardcoded AWS credentials.
-- Returns a short download URL (e.g. `/f/xK3mQ`) and an API key.
+## The bet
 
-### Download
-- `GET /f/{id}` with the API key in the `X-Api-Key` header (or `?api_key=` query param).
-- Validates the key and TTL; returns the file bytes (streamed, not buffered in memory).
-- Returns 401 on a bad key, 410 on an expired link.
+The best product for this job, built from scratch today, is **the handoff that works on the recipient's first try and that the sender controls per recipient.** Two things no alternative does together:
 
-### Key management
-- API keys are stored in **AWS Parameter Store** (SSM), not in a local database.
-- Keys are scoped to a single file ID.
-- `DELETE /files/{id}` revokes the key and marks the link expired.
-- No key rotation UI needed for v1.
+1. **First-try download with stock tools on a hostile host.** The link ends in the real filename. Downloads resume with `wget -c` / `curl -C -`. Every response carries a SHA-256 the handoff text verifies. Every failure exits non-zero, with a status and reason phrase that say what happened and what to do. The key never lands in a filename or in the service's logs. The handoff text is pasted, not composed.
+2. **One upload, many recipients, each with its own revocable link.** A release goes to dozens of customers. Each gets a link and key with its own expiry, note, revoke and completed-download count, all over the same stored bytes. This is Cloudsmith's entitlement idea for a single file, without the platform.
 
-### Admin
-- `GET /files` lists all active links (upload date, expiry, file name, size, download count).
-- Protected by a separate admin API key set via environment variable.
+We win because we run inside Orkes's own AWS account as one binary with four settings, under the role it already has. Seats, vendor review and customer accounts are the cost of the platforms that do this; we have none of them.
 
-## What it is NOT (v1)
+## Non-goals (v1)
 
-- No user accounts or multi-tenancy.
-- No web UI for upload — CLI or curl is the interface.
-- No resumable uploads.
-- No CDN or presigned S3 URLs — the service streams from S3 through itself so the API key is always validated server-side.
+- User accounts, multi-tenancy, per-uploader keys, a web UI, resumable uploads.
+- CDN or presigned redirects: bytes always stream through the service so the key is checked server-side.
+- Download limits (max-downloads), attempt telemetry, search over the admin list, a configurable contact line, Ansible or other runbook-tool recipes.
+- Key rotation; editing a link's note or TTL after creation.
 
-## Implementation preferences
+## Assumptions (chosen by the team, each can be overruled)
 
-- **Language:** Rust (async, using Tokio + Axum or Actix-web).
-- **Storage:** AWS S3 — bucket and prefix configurable via environment variable.
-- **Key store:** AWS SSM Parameter Store — prefix configurable via environment variable.
-- **Auth:** API key in `X-Api-Key` header; admin key in `X-Admin-Key` header.
-- **Config:** environment variables only, no config files. Runs with no flags: `./artifact-vault`.
-- **Deployment:** single stateless binary; runs on EC2 or in a Kubernetes pod using the instance/pod IAM role for AWS access.
-- **No database** — S3 object metadata (custom headers) stores file name, TTL, and download count. SSM stores the key-to-fileId mapping.
+1. **Upload requires `X-Admin-Key`.** The request's acceptance item 1 uploads with no key. On a public host that makes the domain an anonymous file host paid from Orkes egress. Acceptance item 1 is read as the same command plus the header. Known risk: one admin key does upload, list and revoke and therefore sits in CI.
+2. **The canonical link is `/f/{id}/{filename}`**, and `/f/{id}` keeps working. This puts the right name and resume within reach of stock tools. `Content-Disposition` (RFC 6266/8187) is also sent.
+3. **IDs are 8 characters of base58**, not the 5-character example in the request. Five base62 characters reach a 50% collision chance at about 36,000 links.
+4. **Mutable link state lives in one SSM record per link**, not in S3 metadata as the request says. S3 metadata only stores immutable facts (name, size, SHA-256, upload time). Revoked and expired records stay as tombstones for 90 days, so that they answer 410 and appear in the "all" list. After that the link answers 404.
+5. **A download is counted when the service sends the file's last byte** (a full 200, or a 206 ending at the last byte). It is recorded write-once. The count means "transfers completed by the server", not proof of installation.
+6. **TTL accepts durations** (`60s`, `90m`, `12h`, `30d`; a bare integer means days). Minimum 60 s, maximum 365 days, default 30 days.
+7. **The key is accepted three ways:** the `X-Api-Key` header (documented default), the HTTP Basic password (so `~/.netrc` works on old hosts), and `?api_key=` (for tools that cannot set headers; never generated, never logged by the service, and documented as visible to proxies and load-balancer logs). Keys are 256-bit random values, stored only as SHA-256 hashes, and shown once.
+8. **Timing thresholds assume a same-region client** for end-to-end numbers. The service-owned part (last byte sent to response) is checked at any client speed.
+9. **Personas** are composites (Priya, Marco at Helios Bank, Sam). The seed set in `product/sample-data.md` is generated, not observed.
 
-## Acceptance bar
+## Sources
 
-1. `curl -F file=@artifact.zip http://localhost:8080/files` returns `{"url":"http://localhost:8080/f/xK3mQ","api_key":"..."}` in under 2 s for a 100 MB file.
-2. `curl -H "X-Api-Key: ..." http://localhost:8080/f/xK3mQ -o out.zip` downloads the same bytes.
-3. The same request after TTL expiry returns 410.
-4. A wrong API key returns 401.
-5. After `DELETE /files/xK3mQ` with the admin key, download returns 410.
-6. The binary starts with `AWS_REGION`, `S3_BUCKET`, `SSM_PREFIX`, and `ADMIN_KEY` set and no other config.
-
-Domain: filesharing · kind: api
-
-Artifact Vault is a small, self-hosted HTTP service that hands a build artifact to someone outside the company. An uploader posts a file and gets back a short link and a per-file API key. The recipient downloads it with plain curl or wget, with no AWS account and no portal. The uploader controls expiry and can revoke the link. Who it is for, as a first guess for the research to test: (1) Orkes SRE and release engineers, who upload releases of up to about 1 GB from a laptop or a CI job and paste a link and key into a customer email or ticket; (2) customer engineers who download on locked-down servers, often behind proxies, sometimes on air-gapped staging hosts, using wget, curl or a script. The product is an API and CLI-by-curl, so the experience is the HTTP contract: response shapes, error bodies that say what to do next, filenames that land correctly with `wget`/`curl -OJ`, resumable downloads on flaky links, and copy-pasteable handoff text. The request is detailed, so this round does not re-open its choices: Rust, S3 for files, SSM for keys, no database, no UI, env-only config. It pressure-tests where those choices meet reality, because that is where the real product questions are. What I decide first, as assumptions for the team to confirm or overturn with evidence: (a) Range/resume support (`wget -c`) is in v1, because a 1 GB download that cannot resume is a broken floor for the recipient; (b) the `?api_key=` query form stays, but it must never be logged, and the documented default handoff uses the header; (c) the upload response includes a ready-to-paste curl/wget command; (d) keys are stored hashed, and the plaintext key is shown once only; (e) the brief must settle, from AWS limits, how download count and expiry/revocation are stored. S3 object metadata cannot be changed in place, and SSM has parameter-count and throughput quotas. The single most important technical question is whether the acceptance bar's "under 2 s for a 100 MB upload" can be met, given tha
-
-_The research lenses fill in who it is for, their jobs, the thesis, the non-goals and the sources._
+Read this round: transfer.sh README and issues (https://github.com/dutchcoders/transfer.sh), croc README (https://github.com/schollz/croc), gdown README (https://github.com/wkentaro/gdown). Cited from their documentation but not re-fetched, so the build team re-verifies them: AWS S3 presigned URLs, object metadata, tagging, multipart and quotas; SSM parameter tiers and throughput; GNU wget manual; curl manpage; GitHub releases; Cloudsmith entitlements; JFrog access tokens; OWASP query-string exposure; RFC 9110, RFC 6266. Team evidence: `product/research/users-alternatives/research.md`, `product/technical.md`, `product/bar.md`, `product/ux/`, `product/persona-walk.md` (curl 8.7.1 test: `-F 'note=a; b'` silently stores `a`).

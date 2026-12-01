@@ -1,0 +1,8 @@
+links 806 {'expired': 427, 'revoked': 64, 'active': 315}
+downloads total 3735 zero 163 max 40 eq40 19
+ttl Counter({30: 292, 90: 175, 365: 89, 180: 84, 7: 65, 14: 55, 60: 46})
+size p10/p50/p90/max MB [0.0, 116.4, 685.5] 1024.0
+bytes stored active GB 79.2
+by month Counter({'2026-11': 168, '2026-09': 141, '2026-10': 139, '2026-08': 136, '2026-06': 118, '2026-07': 104})
+distinct names 108 most repeated [('orkes-conductor-ee-4.0.2.zip', 36), ('conductor-server-5.5.1.jar', 34), ('conductor-server-5.5.2.jar', 34)]
+over 1GiB 0 under 1MB 156
