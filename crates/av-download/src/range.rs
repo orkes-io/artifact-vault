@@ -1,7 +1,8 @@
 //! Single-range parsing (RFC 9110 section 14).
 //!
 //! Only `bytes=` with exactly one range is honoured. Anything else (other unit,
-//! multi-range, unparseable, empty file) is `Full`, which RFC 9110 allows.
+//! multi-range, unparseable) is `Full`, which RFC 9110 allows. On an empty file
+//! (size 0) every valid single `bytes=` range is `Unsatisfiable` (416).
 
 use av_core::ByteRange;
 use chrono::{DateTime, Utc};
@@ -26,9 +27,6 @@ pub fn decide(
     last_modified: DateTime<Utc>,
 ) -> RangeDecision {
     let Some(raw) = range else { return RangeDecision::Full };
-    if size == 0 {
-        return RangeDecision::Full;
-    }
     let raw = raw.trim();
     if raw.len() < 6 || !raw[..6].eq_ignore_ascii_case("bytes=") {
         return RangeDecision::Full;
@@ -57,6 +55,12 @@ pub fn decide(
         if ir != etag && ir != http_date(last_modified) {
             return RangeDecision::Full;
         }
+    }
+
+    // An empty representation has no satisfiable byte range: any valid single
+    // `bytes=` range answers 416 (`Content-Range: bytes */0`).
+    if size == 0 {
+        return RangeDecision::Unsatisfiable;
     }
 
     match parsed {

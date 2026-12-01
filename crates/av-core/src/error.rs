@@ -21,7 +21,7 @@ const TABLE: &[Spec] = &[
     Spec { code: "file_missing", status: 400, reason: "No file field in the form", sentence: "The form has no file field, so add --form file=@<path> (the @ is required)." },
     Spec { code: "file_empty", status: 400, reason: "File is empty", sentence: "The uploaded file is empty (0 bytes), so check the path before uploading again." },
     Spec { code: "field_after_file", status: 400, reason: "Form field after file", sentence: "A form field came after the file field, so put ttl, name and note before file or send them as query parameters." },
-    Spec { code: "ttl_invalid", status: 400, reason: "TTL not understood", sentence: "The ttl {0} is not a number of days or a duration, so use for example 30, 12h, 90m or 60s." },
+    Spec { code: "ttl_invalid", status: 400, reason: "TTL not understood", sentence: "The ttl {0} is not a number of days or a duration, so use a value from 60s to 365d such as 30, 12h or 90m." },
     Spec { code: "ttl_out_of_range", status: 400, reason: "TTL out of range", sentence: "The ttl {0} is outside the allowed range of 60s to 365d, so send for example 30 for 30 days." },
     Spec { code: "name_invalid", status: 400, reason: "Filename not usable", sentence: "The name must be 1 to 200 bytes with no slash, backslash or control characters and must not be a lone dot or two dots." },
     Spec { code: "note_invalid", status: 400, reason: "Note not usable", sentence: "The note must be at most 200 characters with no control characters, so shorten it." },

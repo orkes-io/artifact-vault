@@ -42,7 +42,7 @@ Rules: sentence = ONE sentence, ≤ 200 chars after filling, ends `.`, contains 
 | 400 | file_missing | No file field in the form | The form has no file field, so add --form file=@<path> (the @ is required). |
 | 400 | file_empty | File is empty | The uploaded file is empty (0 bytes), so check the path before uploading again. |
 | 400 | field_after_file | Form field after file | A form field came after the file field, so put ttl, name and note before file or send them as query parameters. |
-| 400 | ttl_invalid | TTL not understood | The ttl {0} is not a number of days or a duration, so use for example 30, 12h, 90m or 60s. |
+| 400 | ttl_invalid | TTL not understood | The ttl {0} is not a number of days or a duration, so use a value from 60s to 365d such as 30, 12h or 90m. |
 | 400 | ttl_out_of_range | TTL out of range | The ttl {0} is outside the allowed range of 60s to 365d, so send for example 30 for 30 days. |
 | 400 | name_invalid | Filename not usable | The name must be 1 to 200 bytes with no slash, backslash or control characters and must not be a lone dot or two dots. |
 | 400 | note_invalid | Note not usable | The note must be at most 200 characters with no control characters, so shorten it. |

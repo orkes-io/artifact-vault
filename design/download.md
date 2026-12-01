@@ -41,7 +41,7 @@ Order: `X-Api-Key`, then `Authorization: Basic` (base64 decode, split at the FIR
 
 ## Range (range.rs)
 
-Only `bytes=` with exactly one range is honoured. Anything else (other unit, multi-range, unparseable) is `Full` (RFC 9110 allows ignoring). `a-b` with `b >= size` clamps to `size-1`; `a-` ; `-n` (n > size = whole file, n = 0 = unsatisfiable); `a >= size` = `Unsatisfiable`. `size == 0`: always `Full`. `If-Range`: honour the range only if it equals the strong ETag (`"{sha256}"`) or the `Last-Modified` HTTP-date exactly (second precision); else `Full`.
+Only `bytes=` with exactly one range is honoured. Anything else (other unit, multi-range, unparseable) is `Full` (RFC 9110 allows ignoring). `a-b` with `b >= size` clamps to `size-1`; `a-` ; `-n` (n > size = whole file, n = 0 = unsatisfiable); `a >= size` = `Unsatisfiable`. `size == 0`: no Range or an ignored Range → 200 with Content-Length 0; any valid single `bytes=` range → `Unsatisfiable` (416 with `Content-Range: bytes */0`). `If-Range`: honour the range only if it equals the strong ETag (`"{sha256}"`) or the `Last-Modified` HTTP-date exactly (second precision); else `Full`.
 
 ## Headers (headers.rs)
 
