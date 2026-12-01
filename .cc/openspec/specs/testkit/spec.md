@@ -22,7 +22,7 @@ The system SHALL load the 806 links and 3,735 completed downloads of the seed se
 
 #### Scenario: testkit: seed counts after the shift
 - **WHEN** the seed is loaded on any day
-- **THEN** it holds 806 links of which 315 are active, 427 expired and 64 revoked, 3,735 download records, and the six named edge cases EdgE0byt, EdgE1GiB, EdgEquot, EdgEutf8, EdgEexp1 and EdgErev1
+- **THEN** it holds 806 links of which 315 are active, 427 expired and 64 revoked, 3,735 download records, and the six named edge cases EdgEZero, EdgE1GiB, EdgEquot, EdgEutf8, EdgEexp1 and EdgErev1
 
 #### Scenario: testkit: every seeded hash is real
 - **WHEN** the seed is loaded and each of the 806 stored objects is read back in full
