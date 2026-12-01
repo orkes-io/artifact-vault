@@ -248,7 +248,7 @@
    "store: upload memory stays bounded",
    "store: upload parts are 8 MiB with at most four in flight",
    "store: 201 follows last byte within 3 s",
-   "store: small and empty files upload with one request",
+   "store: small files upload with one request",
    "store: failed upload aborts multipart and leaves no link",
    "store: object user metadata set at creation",
    "store: facts sidecar written once"
