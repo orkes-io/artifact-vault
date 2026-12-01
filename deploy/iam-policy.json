@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Probe",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::BUCKET"
+    },
+    {
+      "Sid": "WriteObjects",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
+      "Resource": [
+        "arn:aws:s3:::BUCKET/objects/*",
+        "arn:aws:s3:::BUCKET/facts/*",
+        "arn:aws:s3:::BUCKET/downloads/*"
+      ]
+    },
+    {
+      "Sid": "ReadObjects",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::BUCKET/objects/*"
+    },
+    {
+      "Sid": "LinkState",
+      "Effect": "Allow",
+      "Action": ["ssm:GetParameter", "ssm:PutParameter", "ssm:GetParametersByPath"],
+      "Resource": [
+        "arn:aws:ssm:REGION:ACCOUNT:parameter/PREFIX/links",
+        "arn:aws:ssm:REGION:ACCOUNT:parameter/PREFIX/links/*"
+      ]
+    }
+  ]
+}
