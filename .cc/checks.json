@@ -1,0 +1,472 @@
+[
+ {
+  "id": "download-auth",
+  "command": "bash .cc/checks/download-auth.sh",
+  "covers": [
+   "download: key in X-Api-Key header",
+   "download: key as Basic password",
+   "download: key in api_key query parameter",
+   "download: first key present wins",
+   "download: unknown id gives 404",
+   "download: missing key gives 401 with challenge",
+   "download: wrong key gives a different 401",
+   "download: error never echoes the key",
+   "download: another link's key is rejected",
+   "download: wrong key on an expired link is 401",
+   "download: store throttling is 503 never 401"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "download-expiry",
+  "command": "bash .cc/checks/download-expiry.sh",
+  "covers": [
+   "download: expired link says when it expired",
+   "download: revoked link says the sender revoked it",
+   "download: expiry is checked on every request"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "download-headers",
+  "command": "bash .cc/checks/download-headers.sh",
+  "covers": [
+   "download: full download carries the contract headers",
+   "download: stored name wins over the URL segment",
+   "download: UTF-8 filename arrives intact",
+   "download: hostile filename cannot inject headers",
+   "download: HEAD returns headers without a body"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "download-range",
+  "command": "bash .cc/checks/download-range.sh",
+  "covers": [
+   "download: resume range gets 206",
+   "download: bounded and suffix ranges",
+   "download: range past the end gets 416",
+   "download: unsupported ranges fall back to 200"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "download-streaming",
+  "command": "bash .cc/checks/download-streaming.sh",
+  "covers": [
+   "download: stream is pulled lazily",
+   "download: truncated storage stream aborts the transfer"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "download-completion",
+  "command": "bash .cc/checks/download-completion.sh",
+  "covers": [
+   "download: full transfer counts once",
+   "download: resumed transfer counts once",
+   "download: abandoned transfer counts zero",
+   "download: HEAD and refusals count zero"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "core-check-config",
+  "command": "bash .cc/checks/core-config.sh",
+  "covers": [
+   "core: every missing variable is named in one pass",
+   "core: short admin key is refused with guidance",
+   "core: optional settings get their defaults",
+   "core: bad optional settings are reported with the required ones",
+   "core: ssm prefix is normalised",
+   "core: the admin key never appears in debug output"
+  ],
+  "level": "unit"
+ },
+ {
+  "id": "core-check-ids-keys",
+  "command": "bash .cc/checks/core-ids-keys.sh",
+  "covers": [
+   "core: generated ids are 8 base58 characters",
+   "core: malformed ids are rejected",
+   "core: a generated key has the documented shape",
+   "core: a key matches only its own hash",
+   "core: key checking time does not depend on matching characters"
+  ],
+  "level": "unit"
+ },
+ {
+  "id": "core-check-inputs",
+  "command": "bash .cc/checks/core-inputs.sh",
+  "covers": [
+   "core: an absent ttl means 30 days",
+   "core: bare integers are days and units are honoured",
+   "core: out-of-range ttl names the allowed range",
+   "core: unparseable ttl is refused",
+   "core: filenames are kept exactly",
+   "core: unusable filenames are refused",
+   "core: notes are kept exactly and bounded",
+   "core: expiry is exact",
+   "core: revoked wins over expired",
+   "core: stored records keep second precision"
+  ],
+  "level": "unit"
+ },
+ {
+  "id": "core-check-wire",
+  "command": "bash .cc/checks/core-wire.sh",
+  "covers": [
+   "core: admin key is required in the header",
+   "core: admin key in the query string or as a Basic password is not accepted",
+   "core: an error is a status, a reason phrase and one sentence",
+   "core: missing-key and wrong-key answers differ and never echo the key",
+   "core: a 401 carries a Basic challenge",
+   "core: expired and revoked links say so and what to do",
+   "core: storage throttling is 503 with Retry-After and never 401",
+   "core: an upload that stops arriving says nothing was stored",
+   "core: user input cannot inject headers through an error",
+   "core: every sentence fits the limit even with the longest input"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "testkit-memstore",
+  "command": "bash .cc/checks/testkit-memstore.sh",
+  "covers": [
+   "testkit: store semantics",
+   "testkit: fault injection and counters"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "testkit-seed",
+  "command": "bash .cc/checks/testkit-seed.sh",
+  "covers": [
+   "testkit: seed counts after the shift",
+   "testkit: every seeded hash is real",
+   "testkit: seeded link downloads"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "testkit-j1",
+  "command": "bash .cc/checks/testkit-j1.sh",
+  "covers": [
+   "testkit: upload returns the full handoff",
+   "testkit: refused uploads store nothing",
+   "testkit: failed upload leaves no link",
+   "testkit: upload time and memory bounds"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-j2",
+  "command": "bash .cc/checks/testkit-j2.sh",
+  "covers": [
+   "testkit: pasted command saves the exact file",
+   "testkit: response headers and awkward names",
+   "testkit: completed download is counted once",
+   "testkit: concurrent downloads stay in memory bounds"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-j3",
+  "command": "bash .cc/checks/testkit-j3.sh",
+  "covers": [
+   "testkit: interrupted download resumes",
+   "testkit: abandoned and unsatisfiable ranges"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-j4",
+  "command": "bash .cc/checks/testkit-j4.sh",
+  "covers": [
+   "testkit: wrong and missing key",
+   "testkit: unknown id and another link's key",
+   "testkit: throttled store is 503 not 401",
+   "testkit: key check timing and isolation"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-j5",
+  "command": "bash .cc/checks/testkit-j5.sh",
+  "covers": [
+   "testkit: expired link answers 410",
+   "testkit: revoke is immediate and idempotent",
+   "testkit: wrong key on a dead link"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-j8",
+  "command": "bash .cc/checks/testkit-j8.sh",
+  "covers": [
+   "testkit: missing variables exit fast",
+   "testkit: short admin key refused",
+   "testkit: unreachable bucket exits"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-secrets",
+  "command": "bash .cc/checks/testkit-secrets.sh",
+  "covers": [
+   "testkit: no key in output or stored records",
+   "testkit: health needs no key and no AWS call"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "testkit-localstack",
+  "command": "bash .cc/checks/testkit-localstack.sh",
+  "covers": [
+   "testkit: localstack suite is gated"
+  ],
+  "level": "e2e"
+ },
+ {
+  "id": "store-ssm-links",
+  "command": "python3 .cc/checks/store-ssm-links.py",
+  "covers": [
+   "store: one SSM parameter per link",
+   "store: revoke is immediate on the same instance",
+   "store: replica sees revoke within 15 s",
+   "store: repeated unknown id costs one SSM read",
+   "store: unknown-id flood leaves valid download unaffected",
+   "store: throttled key store answers 503",
+   "store: unavailable key store answers 503"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "store-upload-multipart",
+  "command": "python3 .cc/checks/store-upload-multipart.py",
+  "covers": [
+   "store: upload memory stays bounded",
+   "store: upload parts are 8 MiB with at most four in flight",
+   "store: 201 follows last byte within 3 s",
+   "store: small files upload with one request",
+   "store: failed upload aborts multipart and leaves no link",
+   "store: object user metadata set at creation",
+   "store: facts sidecar written once"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "store-download-stream",
+  "command": "python3 .cc/checks/store-download-stream.py",
+  "covers": [
+   "store: ranged request becomes ranged GetObject",
+   "store: download memory stays bounded under concurrency",
+   "store: slow client does not break download",
+   "store: truncated storage body is not a completed download",
+   "store: completed download recorded write-once"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "store-probe-startup",
+  "command": "python3 .cc/checks/store-probe-startup.py",
+  "covers": [
+   "store: missing bucket named at startup",
+   "store: forbidden prefix named at startup",
+   "store: unreachable endpoint fails within 10 s"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "store-no-plaintext-keys",
+  "command": "python3 .cc/checks/store-no-plaintext-keys.py",
+  "covers": [
+   "store: no plaintext key in SSM, S3 or logs"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "store-iam-matches-calls",
+  "command": "python3 .cc/checks/store-iam-matches-calls.py",
+  "covers": [
+   "store: IAM policy matches calls made"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "admin-upload-contract",
+  "command": "sh .cc/checks/admin-upload-contract.sh",
+  "covers": [
+   "admin: upload without the admin key is refused",
+   "admin: upload with a wrong admin key is refused",
+   "admin: out-of-range ttl is refused before the body",
+   "admin: unparseable ttl is refused before the body",
+   "admin: ttl accepts bare days and durations",
+   "admin: ttl defaults to 30 days",
+   "admin: invalid name or note is refused",
+   "admin: options may be sent as form fields before the file",
+   "admin: upload returns link, key, size, checksum and expiry",
+   "admin: checksum and size match a multi-chunk upload",
+   "admin: note is returned exactly as sent",
+   "admin: filename is percent-encoded in the link",
+   "admin: a download works immediately after the 201",
+   "admin: empty file is refused",
+   "admin: field after the file is refused",
+   "admin: missing file field is refused",
+   "admin: non-multipart body is refused",
+   "admin: oversized upload is refused"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "admin-upload-failures",
+  "command": "sh .cc/checks/admin-upload-failures.sh",
+  "covers": [
+   "admin: storage failure while finishing leaves no link",
+   "admin: link record failure leaves no link",
+   "admin: client disconnect aborts the upload",
+   "admin: storage throttling before upload answers 503",
+   "admin: fifth concurrent upload waits for a free slot"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "admin-handoff-text",
+  "command": "sh .cc/checks/admin-handoff-text.sh",
+  "covers": [
+   "admin: handoff contains download, verify and key-out-of-history commands",
+   "admin: handoff never contains a query-string key or the note",
+   "admin: shell-hostile filename yields safe commands"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "admin-revoke",
+  "command": "sh .cc/checks/admin-revoke.sh",
+  "covers": [
+   "admin: revoke requires the admin key",
+   "admin: revoked link answers 410 on the next request",
+   "admin: revoking twice returns the same answer",
+   "admin: revoking an unknown id answers 404",
+   "admin: revoke during storage throttling answers 503 and changes nothing",
+   "admin: revoking an expired link records the revocation"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "admin-no-plaintext-keys",
+  "command": "sh .cc/checks/admin-no-plaintext-keys.sh",
+  "covers": [
+   "admin: keys are stored only as hashes",
+   "admin: no key appears in service output"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "app-config-errors",
+  "command": "node .cc/checks/app-config-errors.mjs",
+  "covers": [
+   "app: all four settings missing",
+   "app: two of four settings missing",
+   "app: short admin key refused"
+  ],
+  "level": "smoke"
+ },
+ {
+  "id": "app-aws-failures",
+  "command": "node .cc/checks/app-aws-failures.mjs",
+  "covers": [
+   "app: refused connection to AWS",
+   "app: hung AWS endpoint",
+   "app: health during a hung probe",
+   "app: other routes answer 503 until ready"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "app-ready-and-logs",
+  "command": "node .cc/checks/app-ready-and-logs.mjs",
+  "covers": [
+   "app: normal start",
+   "app: banner hides the admin key",
+   "app: keys sent three ways stay out of the log",
+   "app: every response has a request id",
+   "app: unknown path",
+   "app: wrong method",
+   "app: SIGTERM with nothing in flight"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "app-iam-readme",
+  "command": "node .cc/checks/app-iam-readme.mjs",
+  "covers": [
+   "app: IAM policy is minimal and well formed",
+   "app: README is current"
+  ],
+  "level": "unit"
+ },
+ {
+  "id": "gap-fake-aws-s3-objects",
+  "command": "python3 .cc/checks/gap-fake-aws-s3-objects.py",
+  "covers": [
+   "gap-fake-aws: head existing bucket",
+   "gap-fake-aws: head missing or forbidden bucket",
+   "gap-fake-aws: conditional put refuses overwrite",
+   "gap-fake-aws: ranged get returns 206 and 416",
+   "gap-fake-aws: missing key is NoSuchKey"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "gap-fake-aws-s3-multipart",
+  "command": "python3 .cc/checks/gap-fake-aws-s3-multipart.py",
+  "covers": [
+   "gap-fake-aws: multipart assembles parts",
+   "gap-fake-aws: metadata survives complete",
+   "gap-fake-aws: small non-final part is refused",
+   "gap-fake-aws: abort discards upload",
+   "gap-fake-aws: aws-chunked body is decoded",
+   "gap-fake-aws: inflight parts are reported"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "gap-fake-aws-s3-faults",
+  "command": "python3 .cc/checks/gap-fake-aws-s3-faults.py",
+  "covers": [
+   "gap-fake-aws: s3 throttle and 500",
+   "gap-fake-aws: explicit 404 and 403",
+   "gap-fake-aws: fault count and skip",
+   "gap-fake-aws: truncated get"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "gap-fake-aws-ssm",
+  "command": "python3 .cc/checks/gap-fake-aws-ssm.py",
+  "covers": [
+   "gap-fake-aws: parameter put and get",
+   "gap-fake-aws: overwrite false conflicts",
+   "gap-fake-aws: missing parameter not found",
+   "gap-fake-aws: get by path",
+   "gap-fake-aws: oversized or malformed parameter refused",
+   "gap-fake-aws: ssm 40 rps throttle",
+   "gap-fake-aws: hang holds the connection until released",
+   "gap-fake-aws: ssm faults leave state untouched"
+  ],
+  "level": "integration"
+ },
+ {
+  "id": "gap-fake-aws-control",
+  "command": "python3 .cc/checks/gap-fake-aws-control.py",
+  "covers": [
+   "gap-fake-aws: records every operation",
+   "gap-fake-aws: unsigned request refused",
+   "gap-fake-aws: control API in CLI mode",
+   "gap-fake-aws: reset clears state",
+   "gap-fake-aws: fake output carries no credentials"
+  ],
+  "level": "integration"
+ }
+]
