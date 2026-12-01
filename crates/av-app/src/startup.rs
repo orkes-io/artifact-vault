@@ -116,7 +116,7 @@ pub async fn run() -> ExitCode {
         }
     };
 
-    crate::logging::init();
+    crate::logging::init_tracing();
 
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
@@ -191,7 +191,7 @@ pub async fn run() -> ExitCode {
         objects,
         clock: Arc::new(SystemClock),
     };
-    let _ = cell.set(crate::build_router(state));
+    let _ = cell.set(crate::build_routes(state));
 
     eprintln!("artifact-vault {VERSION}");
     eprintln!("  region     {}", cfg.region);

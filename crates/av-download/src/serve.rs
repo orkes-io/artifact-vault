@@ -61,10 +61,12 @@ async fn serve_inner(
     match rec.state(now) {
         LinkState::Active => {}
         LinkState::Expired => {
-            let iso = rec.expires_at.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-            return Err(api_error("link_expired", &[iso.as_str()]));
+            return Err(ApiError::link_expired(&rec.expires_at));
         }
-        LinkState::Revoked => return Err(api_error("link_revoked", &[])),
+        LinkState::Revoked => {
+            let at = rec.revoked_at.unwrap_or(now);
+            return Err(ApiError::link_revoked(&at));
+        }
     }
 
     // 5. range
@@ -77,7 +79,7 @@ async fn serve_inner(
         RangeDecision::Full => (StatusCode::OK, None),
         RangeDecision::Partial(r) => (StatusCode::PARTIAL_CONTENT, Some(r)),
         RangeDecision::Unsatisfiable => {
-            let mut resp = api_error("range_not_satisfiable", &[]).into_response();
+            let mut resp = ApiError::range_not_satisfiable(size).into_response();
             if let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}")) {
                 resp.headers_mut().insert(CONTENT_RANGE, v);
             }

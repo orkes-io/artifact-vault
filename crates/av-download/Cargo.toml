@@ -1,0 +1,21 @@
+[package]
+name = "av-download"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "av_download"
+path = "src/lib.rs"
+
+[dependencies]
+av-core.workspace = true
+tokio.workspace = true
+axum.workspace = true
+futures.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+hex.workspace = true
+tracing.workspace = true
