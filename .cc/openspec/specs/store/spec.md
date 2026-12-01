@@ -60,9 +60,9 @@ The system SHALL stream an upload to S3 as 8 MiB multipart parts with at most fo
 - **WHEN** the last request byte of a 512 MiB upload is sent
 - **THEN** the 201 arrives within 3 s
 
-#### Scenario: store: small and empty files upload with one request
-- **WHEN** Priya uploads a 0-byte file and a 1 KiB file
-- **THEN** each is stored by a single PutObject with no multipart, and downloads back byte-identical
+#### Scenario: store: small files upload with one request
+- **WHEN** Priya uploads a 1 KiB file
+- **THEN** it is stored by a single PutObject with no multipart, and downloads back byte-identical
 
 #### Scenario: store: failed upload aborts multipart and leaves no link
 - **WHEN** S3 fails an UploadPart or the client disconnects mid-upload

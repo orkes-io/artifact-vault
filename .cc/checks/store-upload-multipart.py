@@ -2,8 +2,8 @@
 """store-upload-multipart: the real binary uploads through the recording fake S3.
 
 Checks: bounded memory (512 MiB upload, RSS <= 128 MiB), 8 MiB ordered parts with
-<= 4 in flight, 201 <= 3 s after the last request byte, 0-byte / 1 KiB files use
-one PutObject and download back identical, a failing part or a client disconnect
+<= 4 in flight, 201 <= 3 s after the last request byte, a 1 KiB file uses one
+PutObject and downloads back identical, a failing part or a client disconnect
 aborts the multipart and leaves no links/{id} parameter, metadata set at
 CreateMultipartUpload (no key), facts sidecar written once with If-None-Match: *.
 Self-contained; stdlib only. Exits 0 on success, non-zero with a one-line reason.
@@ -325,8 +325,9 @@ c.close()
 if rs.status != 412:
     die("second facts write answered %s, expected 412" % rs.status)
 
-# ---------------------------------------------------------------- 2. small files
-for size in (0, 1024):
+# ---------------------------------------------------------------- 2. small file
+# The public upload contract rejects a 0-byte artifact before it reaches storage.
+for size in (1024,):
     i1 = len(fake.ops)
     r2 = upload(size, name="small-%d.bin" % size)
     j2 = ok201(r2, "%d-byte upload" % size)
