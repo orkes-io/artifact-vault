@@ -102,7 +102,9 @@ async fn main() {
         .route("/__test/stats", get(stats))
         .route("/__test/dump", get(dump))
         .with_state(Ctx { mem, clock });
-    let app = av_testkit::test_app(state).merge(test);
+    // Compose app + test routes first, then apply the shared layers once, so unmatched
+    // paths (e.g. `/files/../etc`) get core's plain-text errors, not an empty framework 404.
+    let app = av_testkit::test_app_with(state, test);
 
     println!("LISTENING {base}");
     let _ = std::io::stdout().flush();

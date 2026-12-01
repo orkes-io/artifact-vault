@@ -1331,6 +1331,31 @@ class FakeAws:
 
 # --------------------------------------------------------------------------- CLI
 
+def _announce(line, gap=0.02, last_gap=0.2):
+    """Write the LISTENING line to stdout one byte per pipe write, paced.
+
+    Some readers select() on the pipe fd and then call read(1) on a *buffered* reader: the first
+    read(1) would pull the whole line into the reader's buffer, the fd then stops polling readable
+    and the reader waits forever for a newline it already holds. Pacing the bytes (and waiting
+    longer before the final newline) makes every raw read return exactly one byte, so select()
+    sees each byte arrive. stdout still carries exactly this one line; readline() readers are
+    unaffected apart from well under a second of latency.
+    """
+    data = line.encode("ascii")
+    try:
+        sys.stdout.flush()
+    except Exception:  # noqa: BLE001
+        pass
+    fd = sys.stdout.fileno()
+    for i in range(len(data)):
+        if i:
+            time.sleep(last_gap if i == len(data) - 1 else gap)
+        view = data[i:i + 1]
+        while view:
+            n = os.write(fd, view)
+            view = view[n:]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Fake AWS (S3 + SSM) for the checks")
     ap.add_argument("--bucket", action="append", default=[], help="bucket that exists (repeatable)")
@@ -1345,8 +1370,7 @@ def main(argv=None):
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
     signal.signal(signal.SIGINT, lambda *_: done.set())
-    sys.stdout.write("LISTENING %s\n" % url)
-    sys.stdout.flush()
+    _announce("LISTENING %s\n" % url)
     try:
         while not done.wait(0.5):
             pass

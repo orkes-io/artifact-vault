@@ -124,7 +124,7 @@ def main(out):
 
     # hand-made edge cases (ids fixed so checks can name them)
     edge = [
-        ("EdgE0byt", "empty-placeholder.txt", 0, 30, None, 0),
+        ("EdgEZero", "empty-placeholder.txt", 0, 30, None, 0),
         ("EdgE1GiB", "orkes-conductor-ee-4.1.0-airgap-images.tar.gz", 1024 * MB, 90, None, 3),
         ("EdgEquot", 'conductor "patched" build;v2.jar', 120 * MB, 30, None, 1),
         ("EdgEutf8", "Orkes Conductor – notes de version 4.1.0 (été).pdf", 2 * MB, 30, None, 0),

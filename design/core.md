@@ -40,7 +40,7 @@ Rules: sentence = ONE sentence, ≤ 200 chars after filling, ends `.`, contains 
 |---|---|---|---|
 | 400 | multipart_required | Request must be multipart/form-data | The request body must be multipart/form-data with a file field, for example curl -F file=@build.zip. |
 | 400 | file_missing | No file field in the form | The form has no file field, so add --form file=@<path> (the @ is required). |
-| 400 | file_empty | File is empty | The file is 0 bytes, so check the path before uploading again. |
+| 400 | file_empty | File is empty | The uploaded file is empty (0 bytes), so check the path before uploading again. |
 | 400 | field_after_file | Form field after file | A form field came after the file field, so put ttl, name and note before file or send them as query parameters. |
 | 400 | ttl_invalid | TTL not understood | The ttl {0} is not a number of days or a duration, so use for example 30, 12h, 90m or 60s. |
 | 400 | ttl_out_of_range | TTL out of range | The ttl {0} is outside the allowed range of 60s to 365d, so send for example 30 for 30 days. |

@@ -147,6 +147,8 @@ impl Sink {
                         .retry_config(RetryConfig::standard().with_max_attempts(3)),
                 );
             match call.send().await {
+                // Keep S3's returned ETag verbatim. The SDK correctly XML-escapes its quotes
+                // for CompleteMultipartUpload, and an S3-compatible endpoint must unescape it.
                 Ok(o) => Ok((number, o.e_tag().unwrap_or_default().to_string())),
                 Err(e) => Err(map_err("s3.upload_part", e)),
             }

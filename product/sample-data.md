@@ -52,7 +52,7 @@ The `sha256` values are fixed fakes. A loader that writes real objects should wr
 
 | id | What it tests |
 |---|---|
-| `EdgE0byt` | 0-byte file: `Content-Length: 0`, a Range on an empty file gets `416`, and the count still increments |
+| `EdgEZero` | 0-byte file: `Content-Length: 0`, a Range on an empty file gets `416`, and the count still increments |
 | `EdgE1GiB` | Exactly 1 GiB airgap bundle, with 3 downloads: J1 memory, J3 resume |
 | `EdgEquot` | Name `conductor "patched" build;v2.jar`: Content-Disposition sanitising, no header injection |
 | `EdgEutf8` | Name `Orkes Conductor – notes de version 4.1.0 (été).pdf`: RFC 8187 `filename*`, and the name in the URL path |

@@ -10,3 +10,10 @@ pub use memstore::{pattern_fill, pattern_sha256, pattern_stream, FaultKind, Faul
 pub fn test_app(state: av_core::AppState) -> axum::Router {
     av_app::build_router(state)
 }
+
+/// The application routes plus extra (test-control) routes, composed *before* the shared
+/// layers are applied, so every unmatched path, wrong method or framework error (including
+/// ones next to `/__test/*`) still goes through app normalisation and the access log.
+pub fn test_app_with(state: av_core::AppState, extra: axum::Router) -> axum::Router {
+    av_app::with_layers(av_app::build_routes(state).merge(extra))
+}
