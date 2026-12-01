@@ -9,7 +9,7 @@ use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use aws_smithy_types::retry::RetryConfig;
 use aws_smithy_types::timeout::TimeoutConfig;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -32,7 +32,7 @@ pub(crate) fn begin(client: aws_sdk_s3::Client, bucket: String, meta: &ObjectMet
         id: meta.id.as_str().to_string(),
         name_enc: utf8_percent_encode(&meta.name, ENCODE).to_string(),
         uploaded_at: fmt_ts(&meta.uploaded_at),
-        buf: BytesMut::with_capacity(PART_SIZE),
+        buf: Vec::with_capacity(PART_SIZE),
         upload_id: None,
         next_part: 1,
         tasks: JoinSet::new(),
@@ -51,7 +51,7 @@ struct Sink {
     id: String,
     name_enc: String,
     uploaded_at: String,
-    buf: BytesMut,
+    buf: Vec<u8>,
     upload_id: Option<String>,
     next_part: i32,
     tasks: JoinSet<PartResult>,
@@ -172,7 +172,7 @@ impl Sink {
         }
         if self.upload_id.is_none() {
             // Under one part (including zero bytes): a single PutObject.
-            let body = std::mem::take(&mut self.buf).freeze();
+            let body = Bytes::from(std::mem::take(&mut self.buf));
             let len = body.len() as i64;
             bounded(
                 "s3.put_object",
@@ -193,7 +193,7 @@ impl Sink {
             return Ok(());
         }
         if !self.buf.is_empty() {
-            let last = std::mem::take(&mut self.buf).freeze();
+            let last = Bytes::from(std::mem::take(&mut self.buf));
             self.spawn_part(last).await?;
         }
         while let Some(r) = self.tasks.join_next().await {
@@ -259,13 +259,21 @@ impl UploadSink for Sink {
         if let Some(e) = &self.failed {
             return Err(e.clone());
         }
-        self.buf.extend_from_slice(&chunk);
-        while self.buf.len() >= PART_SIZE {
-            let part = self.buf.split_to(PART_SIZE).freeze();
-            // Move the (small) remainder to a fresh buffer so the frozen part owns its allocation.
-            let rest = std::mem::replace(&mut self.buf, BytesMut::with_capacity(PART_SIZE));
-            self.buf.extend_from_slice(&rest);
-            self.spawn_part(part).await?;
+        // Copy into a buffer of exactly PART_SIZE capacity and hand a full one over whole
+        // (`Bytes::from(Vec)` takes the allocation, no copy). The buffer never grows past
+        // PART_SIZE and is never split, so each part is one fixed-size allocation that is
+        // freed as soon as its UploadPart finishes. (A growing `BytesMut` split with
+        // `split_to` reallocated every part and kept RSS climbing with the file size.)
+        let mut rest: &[u8] = &chunk;
+        while !rest.is_empty() {
+            let room = PART_SIZE - self.buf.len();
+            let n = room.min(rest.len());
+            self.buf.extend_from_slice(&rest[..n]);
+            rest = &rest[n..];
+            if self.buf.len() == PART_SIZE {
+                let full = std::mem::replace(&mut self.buf, Vec::with_capacity(PART_SIZE));
+                self.spawn_part(Bytes::from(full)).await?;
+            }
         }
         Ok(())
     }
