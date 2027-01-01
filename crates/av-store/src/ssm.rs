@@ -15,6 +15,19 @@ use crate::cache::{Governor, LinkCache, Lookup};
 
 type Fetch = Shared<BoxFuture<'static, Result<Option<LinkRecord>, StoreError>>>;
 
+struct InflightGuard {
+    inner: Arc<Inner>,
+    key: String,
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut inflight) = self.inner.inflight.lock() {
+            inflight.remove(&self.key);
+        }
+    }
+}
+
 struct Inner {
     client: aws_sdk_ssm::Client,
     sdk: SdkConfig,
@@ -198,10 +211,17 @@ impl LinkStore for SsmLinks {
                 .or_insert_with(|| {
                     let inner = self.inner.clone();
                     let k = key.to_string();
+                    // Drive the fetch in its own task so cancelling a caller cannot stall the
+                    // Shared future and leave its entry stranded in `inflight`.
+                    let handle = tokio::spawn(async move {
+                        let _guard = InflightGuard { inner: inner.clone(), key: k.clone() };
+                        inner.fetch(&k).await
+                    });
                     async move {
-                        let r = inner.fetch(&k).await;
-                        inner.inflight.lock().unwrap().remove(&k);
-                        r
+                        match handle.await {
+                            Ok(r) => r,
+                            Err(_) => Err(StoreError::Other { aws_code: "TaskFailed".to_string() }),
+                        }
                     }
                     .boxed()
                     .shared()
@@ -242,5 +262,191 @@ impl LinkStore for SsmLinks {
             Ok(Err(code)) => Err(denied(code)),
             Err(_) => Err(denied("Timeout".to_string())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use chrono::Utc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::Notify;
+
+    fn sample_record(id: &LinkId) -> LinkRecord {
+        let now = av_core::trunc_secs(Utc::now());
+        LinkRecord {
+            v: 1,
+            id: id.as_str().to_string(),
+            name: "artifact.bin".to_string(),
+            size: 42,
+            sha256: "0".repeat(64),
+            uploaded_at: now,
+            expires_at: now + chrono::Duration::days(1),
+            key_sha256: "1".repeat(64),
+            note: None,
+            revoked_at: None,
+            object: format!("objects/{}", id.as_str()),
+        }
+    }
+
+    fn test_ssm_links(endpoint: String) -> SsmLinks {
+        let sdk = SdkConfig::builder()
+            .behavior_version(aws_config::BehaviorVersion::latest())
+            .region(aws_config::Region::new("us-east-1"))
+            .endpoint_url(&endpoint)
+            .build();
+        let conf = aws_sdk_ssm::config::Builder::new()
+            .behavior_version(aws_config::BehaviorVersion::latest())
+            .region(aws_config::Region::new("us-east-1"))
+            .credentials_provider(aws_sdk_ssm::config::Credentials::new(
+                "test", "test", None, None, "test",
+            ))
+            .endpoint_url(endpoint)
+            .build();
+        SsmLinks::new(aws_sdk_ssm::Client::from_conf(conf), sdk, "/test".to_string())
+    }
+
+    async fn spawn_stub_ssm(
+        status_line: &'static str,
+        body: String,
+    ) -> (String, Arc<Notify>, Arc<Notify>, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let hits = Arc::new(AtomicUsize::new(0));
+
+        let started_c = started.clone();
+        let release_c = release.clone();
+        let hits_c = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let started = started_c.clone();
+                let release = release_c.clone();
+                let hits = hits_c.clone();
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    started.notify_waiters();
+                    release.notified().await;
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\ncontent-type: application/x-amz-json-1.1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        (format!("http://{addr}"), started, release, hits)
+    }
+
+    async fn wait_inflight_empty(links: &SsmLinks) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if links.inner.inflight.lock().unwrap().is_empty() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        links.inner.inflight.lock().unwrap().is_empty()
+    }
+
+    #[tokio::test]
+    async fn cancelled_get_does_not_strand_inflight_entry() {
+        let id = LinkId::generate();
+        let rec = sample_record(&id);
+        let param_json = serde_json::json!({
+            "Parameter": {
+                "Name": format!("/test/links/{}", id.as_str()),
+                "Type": "String",
+                "Value": serde_json::to_string(&rec).unwrap(),
+            }
+        })
+        .to_string();
+        let (endpoint, started, release, hits) = spawn_stub_ssm("200 OK", param_json).await;
+        let links = test_ssm_links(endpoint);
+
+        let links1 = links.clone();
+        let id1 = id.clone();
+        let task1 = tokio::spawn(async move { links1.get(&id1).await });
+        started.notified().await;
+        task1.abort();
+        let _ = task1.await;
+
+        release.notify_waiters();
+        assert!(
+            wait_inflight_empty(&links).await,
+            "inflight entry remained stranded after caller cancellation"
+        );
+
+        let got = links.get(&id).await.unwrap().expect("expected cached record");
+        assert_eq!(got.id, id.as_str());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn cancelled_get_for_missing_link_clears_inflight() {
+        let id = LinkId::generate();
+        let body = r#"{"__type":"ParameterNotFound","message":"not found"}"#.to_string();
+        let (endpoint, started, release, hits) = spawn_stub_ssm("400 Bad Request", body).await;
+        let links = test_ssm_links(endpoint);
+
+        let links1 = links.clone();
+        let id1 = id.clone();
+        let task1 = tokio::spawn(async move { links1.get(&id1).await });
+        started.notified().await;
+        task1.abort();
+        let _ = task1.await;
+
+        release.notify_waiters();
+        assert!(
+            wait_inflight_empty(&links).await,
+            "inflight entry remained stranded for missing link after cancellation"
+        );
+
+        let got = links.get(&id).await.unwrap();
+        assert!(got.is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_gets_coalesce_even_if_first_caller_cancels() {
+        let id = LinkId::generate();
+        let rec = sample_record(&id);
+        let param_json = serde_json::json!({
+            "Parameter": {
+                "Name": format!("/test/links/{}", id.as_str()),
+                "Type": "String",
+                "Value": serde_json::to_string(&rec).unwrap(),
+            }
+        })
+        .to_string();
+        let (endpoint, started, release, hits) = spawn_stub_ssm("200 OK", param_json).await;
+        let links = test_ssm_links(endpoint);
+
+        let links1 = links.clone();
+        let id1 = id.clone();
+        let task1 = tokio::spawn(async move { links1.get(&id1).await });
+        started.notified().await;
+
+        let links2 = links.clone();
+        let id2 = id.clone();
+        let task2 = tokio::spawn(async move { links2.get(&id2).await });
+        tokio::task::yield_now().await;
+
+        task1.abort();
+        let _ = task1.await;
+        release.notify_waiters();
+
+        let got = task2.await.unwrap().unwrap().expect("second caller should succeed");
+        assert_eq!(got.id, id.as_str());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(wait_inflight_empty(&links).await);
     }
 }
